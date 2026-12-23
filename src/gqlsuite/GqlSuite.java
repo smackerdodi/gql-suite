@@ -197,7 +197,17 @@ public class GqlSuite implements ToolModule {
             for (int i = 0; i < q.length(); ) {
                 char c = q.charAt(i);
                 if (c == '#') { int e = q.indexOf('\n', i); if (e < 0) e = q.length(); append(out, depth, q.substring(i, e)); i = e; lineHas = true; continue; }
-                if (c == '"') { int e = stringEnd(q, i, '"'); append(out, depth, q.substring(i, Math.min(e + 1, q.length()))); i = e + 1; lineHas = true; continue; }
+                if (c == '"') {
+                    // """ opens a block string: everything up to the closing
+                    // """ is the value, braces, commas and newlines included, and
+                    // its indentation is part of what the field means, so it is
+                    // copied through untouched.
+                    int e = q.startsWith("\"\"\"", i) ? blockStringEnd(q, i) : stringEnd(q, i, '"');
+                    append(out, depth, q.substring(i, Math.min(e + 1, q.length())));
+                    i = e + 1;
+                    lineHas = true;
+                    continue;
+                }
                 if (c == '\'') { int e = stringEnd(q, i, '\''); append(out, depth, q.substring(i, Math.min(e + 1, q.length()))); i = e + 1; lineHas = true; continue; }
                 if (c == '{' || c == '[') { if (!lineHas) append(out, depth, ""); out.append(c).append('\n'); depth++; lineHas = false; i++; continue; }
                 if (c == '}' || c == ']') { if (lineHas) out.append('\n'); depth = Math.max(0, depth - 1); append(out, depth, ""); out.append(c); lineHas = true; i++;
@@ -222,6 +232,15 @@ public class GqlSuite implements ToolModule {
             return s.length();
         }
 
+        /** The index of the last quote of the block string opened at {@code from}, or the end of the text when it is not closed. */
+        private static int blockStringEnd(String s, int from) {
+            for (int i = from + 3; i < s.length(); i++) {
+                if (s.startsWith("\\\"\"\"", i)) { i += 3; continue; }
+                if (s.startsWith("\"\"\"", i)) return i + 2;
+            }
+            return s.length() - 1;
+        }
+
         private static void append(StringBuilder out, int depth, String text) {
             if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append(' ');
             out.append("  ".repeat(depth)).append(text);
@@ -242,7 +261,8 @@ public class GqlSuite implements ToolModule {
                 if (c == '}') return out;
                 if (c != '"') { i++; continue; }
                 int nameEnd = stringEnd(text, i);
-                String name = text.substring(i + 1, Math.min(nameEnd, text.length())).replace("\\\"", "\"");
+                String name = unquote(text.substring(i, Math.min(nameEnd + 1, text.length())));
+                if (name == null) name = "";
                 i = skip(text, nameEnd + 1);
                 if (i >= text.length() || text.charAt(i) != ':') return out;
                 int valueStart = skip(text, i + 1);
@@ -292,13 +312,39 @@ public class GqlSuite implements ToolModule {
             StringBuilder out = new StringBuilder();
             for (int i = 1; i < raw.length() - 1; i++) {
                 char c = raw.charAt(i);
-                if (c == '\\' && i + 1 < raw.length() - 1) {
-                    i++;
-                    char n = raw.charAt(i);
-                    out.append(switch (n) { case 'n' -> '\n'; case 't' -> '\t'; case 'r' -> '\r'; case 'b' -> '\b'; case 'f' -> '\f'; default -> n; });
-                } else out.append(c);
+                if (c != '\\') { out.append(c); continue; }
+                if (i + 1 >= raw.length() - 1) { out.append('\\'); break; }
+                char n = raw.charAt(++i);
+                switch (n) {
+                    case 'n' -> out.append('\n');
+                    case 't' -> out.append('\t');
+                    case 'r' -> out.append('\r');
+                    case 'b' -> out.append('\b');
+                    case 'f' -> out.append('\f');
+                    case '/' -> out.append('/');
+                    case '"' -> out.append('"');
+                    case '\\' -> out.append('\\');
+                    case 'u' -> {
+                        int code = hex4(raw, i + 1);
+                        if (code < 0) out.append("\\u");
+                        else { out.append((char) code); i += 4; }
+                    }
+                    default -> out.append('\\').append(n);
+                }
             }
             return out.toString();
+        }
+
+        /** The value of four hex digits at {@code at}, or -1 when they are not four hex digits. */
+        private static int hex4(String s, int at) {
+            if (at + 4 > s.length()) return -1;
+            int value = 0;
+            for (int i = at; i < at + 4; i++) {
+                int digit = Character.digit(s.charAt(i), 16);
+                if (digit < 0) return -1;
+                value = value * 16 + digit;
+            }
+            return value;
         }
 
         static String quote(String s) {

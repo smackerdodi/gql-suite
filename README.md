@@ -86,3 +86,26 @@ stay live.)
 - Open Suite's Extender APIs panel, which documents the whole extension
   contract in-app.
 
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+## Known limitations
+
+- **The tab appears only for a JSON body with a string `query` member.** A
+  GraphQL request sent as a GET with the query in the URL, as form fields, or
+  as a batch array gets no tab.
+- **It reads and writes the `query` and `variables` members and leaves every
+  other member alone**; a body whose JSON is not an object of members (an
+  array, a bare string) is left as it is.
+- **A block string (`"""…"""`) is copied through untouched.** Its indentation
+  is part of the value, so the tab does not re-indent it; the rest of the query
+  is re-indented two spaces a level.
+- **Editing re-serialises the members it changed**, so a body whose other
+  members were written with unusual whitespace is normalised where those
+  members sit, not where it did not touch them.
+- **It is a formatter, not a parser.** It does not validate the query, resolve
+  fragments, or know the schema; a malformed query is shown as written.
+- **The `variables` box takes JSON as typed.** Text that is not JSON is stored
+  as a JSON string rather than refused.
+
